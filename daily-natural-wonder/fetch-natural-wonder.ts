@@ -2,6 +2,7 @@ import { http } from "../http";
 import { generateUniqueSlug, saveToArchive } from "./archive";
 import { cacheRemoteImage } from "../image-cache";
 import { getLogger } from "../logger";
+import { parseIsoCodes } from "../iso-codes";
 
 const log = getLogger("daily-natural-wonder");
 
@@ -21,17 +22,23 @@ const PUBLIC_WONDER_PAGE_BASE = "https://trmnl.bloax.xyz/natural-wonder";
 // planter) — pas besoin de script côté client ni de dépendance externe.
 const LOCALES = ["en", "fr", "es", "ru", "ar", "zh"];
 
-function localizedCountryNames(isoCodes: unknown): Record<string, string> {
-  const codes = String(isoCodes ?? "")
-    .split(",")
-    .map((c) => c.trim())
-    .filter(Boolean);
+function localizedCountryNames(codes: string[]): Record<string, string> {
   if (codes.length === 0) return {};
 
   const names: Record<string, string> = {};
   for (const locale of LOCALES) {
     const displayNames = new Intl.DisplayNames([locale], { type: "region" });
-    names[locale] = codes.map((c) => displayNames.of(c.toUpperCase()) ?? c).join(", ");
+    names[locale] = codes
+      .map((c) => {
+        // Un code que Intl rejette ne doit jamais faire échouer tout le
+        // tirage : on retombe sur le code brut pour ce pays-là.
+        try {
+          return displayNames.of(c) ?? c;
+        } catch {
+          return c;
+        }
+      })
+      .join(", ");
   }
   return names;
 }
@@ -87,6 +94,7 @@ export async function fetchRandomNaturalWonder() {
     }
 
     const record = results[0];
+    const isoCodes = parseIsoCodes(record.iso_codes);
 
     const rawImageURL =
       typeof record.main_image_url === "string"
@@ -127,8 +135,9 @@ export async function fetchRandomNaturalWonder() {
         lat: record.coordinates?.lat,
         lon: record.coordinates?.lon,
       },
-      country_code: record.iso_codes,
-      countryNames: localizedCountryNames(record.iso_codes),
+      // Normalisé ("AU", "ES,FR") — le format brut de l'API varie, voir iso-codes.ts.
+      country_code: isoCodes.join(","),
+      countryNames: localizedCountryNames(isoCodes),
       description: {
         en: record.short_description_en,
         fr: record.short_description_fr,

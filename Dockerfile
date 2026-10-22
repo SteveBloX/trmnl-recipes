@@ -20,13 +20,28 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # Dependency layers first: they are the slow ones, and they only need to be
 # rebuilt when the manifests change rather than on every code edit.
+#
+# Both RUN steps below use BuildKit cache mounts (--mount=type=cache) rather
+# than relying on Docker's normal layer cache: adding ANY dependency (even
+# one unrelated to Playwright, e.g. axios-retry) changes package-lock.json,
+# which busts this layer's cache — and since Playwright's browser install
+# used to sit right after it, that one dependency bump forced a full ~300MB
+# Chromium re-download too. A cache mount lives outside the image layers
+# entirely, so it survives even when the layer itself has to re-run.
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN --mount=type=cache,target=/root/.npm \
+  npm ci --omit=dev
 
 # Chromium alone — the code never launches Firefox or WebKit, and each extra
 # browser costs a few hundred megabytes. `--with-deps` pulls the shared
-# libraries a headless browser needs on a slim image.
-RUN npx playwright install --with-deps chromium \
+# libraries a headless browser needs on a slim image. Downloaded into the
+# cache mount first (skipped entirely on a cache hit, regardless of whether
+# npm ci above had to re-run) then copied into the image's real path — a
+# cache mount's contents never end up in the final image on their own.
+RUN --mount=type=cache,target=/root/.cache/ms-playwright \
+  PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright npx playwright install --with-deps chromium \
+  && mkdir -p /ms-playwright \
+  && cp -a /root/.cache/ms-playwright/. /ms-playwright/ \
   && chmod -R a+rX /ms-playwright \
   && rm -rf /var/lib/apt/lists/*
 

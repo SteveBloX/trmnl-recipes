@@ -2,6 +2,7 @@ import { http } from "../http";
 import { cacheRemoteImage } from "../image-cache";
 import { generateUniqueSlug, saveToArchive } from "./archive";
 import { getLogger } from "../logger";
+import { parseIsoCodes } from "../iso-codes";
 
 const log = getLogger("daily-monument");
 
@@ -108,7 +109,8 @@ export async function fetchRandomMonument() {
           lat: record.coordinates?.lat,
           lon: record.coordinates?.lon,
         },
-        country_code: record.iso_codes,
+        // Normalisé ("AU", "ES,FR") — le format brut de l'API varie, voir iso-codes.ts.
+        country_code: parseIsoCodes(record.iso_codes).join(","),
         description: {
           en: record.short_description_en,
           fr: record.short_description_fr,
