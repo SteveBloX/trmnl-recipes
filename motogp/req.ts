@@ -198,6 +198,29 @@ function resolveDayOfMonth(
   return startDay;
 }
 
+// Le bloc "MotoGP™ Schedule" n'existe que s'il y a un Grand Prix à venir : hors
+// saison, son absence est normale et ne doit pas remonter en erreur (alerte
+// Telegram toutes les heures sinon). On ne considère le scraping cassé que si un
+// événement est en cours ou tout proche alors que le bloc est introuvable — ou
+// si le calendrier lui-même n'affiche plus aucune date. Les dates du site n'ont
+// pas d'année ("26 Nov - 28 Nov") : on suppose l'année en cours.
+function isRaceImminent(dateRanges: string[]) {
+  const today = DateTime.utc().startOf("day");
+  let parsed = 0;
+  const imminent = dateRanges.some((range) => {
+    const days = [...range.matchAll(/(\d{1,2})\s+([A-Za-z]{3})/g)]
+      .filter((m) => MONTHS[m[2]])
+      .map((m) => DateTime.utc(today.year, MONTHS[m[2]], Number(m[1])));
+    if (days.length === 0) return false;
+    parsed++;
+    return days[days.length - 1] >= today && days[0] <= today.plus({ days: 7 });
+  });
+  if (parsed === 0) {
+    throw new Error("Calendrier MotoGP illisible : aucune date d'événement trouvée");
+  }
+  return imminent;
+}
+
 // Le site affiche les horaires dans le fuseau du navigateur : on force donc
 // le contexte Playwright en UTC pour savoir exactement dans quel fuseau
 // interpréter les heures scrapées.
@@ -239,6 +262,13 @@ async function scrapeSchedule() {
     }
 
     if (!eventInfoContainer) {
+      const dateRanges = await page
+        .locator(".calendar-listing__event .calendar-listing__event-date-container")
+        .allTextContents();
+      // Pas d'event_name : les templates affichent "No upcoming Grand Prix".
+      if (!isRaceImminent(dateRanges)) {
+        return { off_season: true, timings: [] };
+      }
       throw new Error(
         "Aucun élément 'MotoGP™ Schedule' avec conteneur 'calendar-listing__event-info-container' trouvé",
       );
